@@ -40,6 +40,24 @@ def test_session_response_structure_and_signature():
     key.public_key().verify(der, signing_input, ec.ECDSA(hashes.SHA256()))  # raises on failure
 
 
+def test_refresh_response_omits_jwk():
+    # Refresh JWT: header is bare {"alg":"ES256","typ":"dbsc+jwt"} (no JWK),
+    # verified against a real capture. Signature must still verify.
+    key = dbsc.generate_private_key()
+    jwt = dbsc.build_session_response(key, "chal-1", include_jwk=False)
+    header_b64, payload_b64, sig_b64 = jwt.split(".")
+    header = json.loads(_b64url_decode(header_b64))
+    assert header == {"alg": "ES256", "typ": "dbsc+jwt"}
+    assert "jwk" not in header
+    assert json.loads(_b64url_decode(payload_b64)) == {"jti": "chal-1"}
+
+    raw = _b64url_decode(sig_b64)
+    der = utils.encode_dss_signature(
+        int.from_bytes(raw[:32], "big"), int.from_bytes(raw[32:], "big")
+    )
+    key.public_key().verify(der, f"{header_b64}.{payload_b64}".encode(), ec.ECDSA(hashes.SHA256()))
+
+
 def test_public_jwk_shape():
     key = dbsc.generate_private_key()
     jwk = dbsc.public_jwk(key)
