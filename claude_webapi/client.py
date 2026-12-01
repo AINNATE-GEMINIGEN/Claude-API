@@ -733,7 +733,8 @@ class ClaudeClient:
             return False
 
         for _ in range(2):
-            jwt = session.sign(challenge)
+            # Refresh JWT omits the JWK (server has the key by session id).
+            jwt = session.sign(challenge, include_jwk=False)
             headers = {
                 _dbsc.RESPONSE_HEADER.lower():  jwt,
                 "anthropic-device-id":   self._device_id,

@@ -30,14 +30,35 @@ class DBSCServer:
         self.log: list[tuple[str, str]] = []
 
     def _signed_for(self, request, expected_challenge):
+        """Verify the ES256 signature against the registered key + jti match.
+
+        The refresh JWT omits the JWK (server has the key by session id), so we
+        verify the signature with the stored public key rather than trust a
+        header JWK.
+        """
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import ec, utils
+
         jwt = request.headers.get(dbsc.RESPONSE_HEADER)
         if not jwt:
             return False
-        header_b64, payload_b64, _sig = jwt.split(".")
+        header_b64, payload_b64, sig_b64 = jwt.split(".")
         pad = lambda s: s + "=" * (-len(s) % 4)
-        header = json.loads(base64.urlsafe_b64decode(pad(header_b64)))
         payload = json.loads(base64.urlsafe_b64decode(pad(payload_b64)))
-        return header.get("jwk") == self.public_jwk and payload.get("jti") == expected_challenge
+        if payload.get("jti") != expected_challenge:
+            return False
+        x = int.from_bytes(base64.urlsafe_b64decode(pad(self.public_jwk["x"])), "big")
+        y = int.from_bytes(base64.urlsafe_b64decode(pad(self.public_jwk["y"])), "big")
+        pub = ec.EllipticCurvePublicNumbers(x, y, ec.SECP256R1()).public_key()
+        raw = base64.urlsafe_b64decode(pad(sig_b64))
+        der = utils.encode_dss_signature(
+            int.from_bytes(raw[:32], "big"), int.from_bytes(raw[32:], "big")
+        )
+        try:
+            pub.verify(der, f"{header_b64}.{payload_b64}".encode(), ec.ECDSA(hashes.SHA256()))
+            return True
+        except Exception:
+            return False
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path

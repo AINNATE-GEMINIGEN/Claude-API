@@ -101,14 +101,25 @@ def public_jwk(key: ec.EllipticCurvePrivateKey) -> dict[str, str]:
     }
 
 
-def build_session_response(key: ec.EllipticCurvePrivateKey, challenge: str) -> str:
+def build_session_response(
+    key: ec.EllipticCurvePrivateKey, challenge: str, *, include_jwk: bool = True
+) -> str:
     """
     Sign *challenge* into the JWT sent as ``Secure-Session-Response``.
 
-    The same shape is used for registration and refresh: ES256, ``typ``
-    ``dbsc+jwt``, the public JWK in the header and ``jti`` = challenge.
+    ES256, ``typ`` ``dbsc+jwt``, payload ``jti`` = challenge.
+
+    * **Registration** embeds the public JWK in the header (``include_jwk=True``)
+      so the server learns the key.
+    * **Refresh** omits the JWK (``include_jwk=False``): the server already has
+      the key, keyed by the ``Sec-Secure-Session-Id`` header — the real browser
+      sends a bare ``{"alg":"ES256","typ":"dbsc+jwt"}`` header (verified from a
+      capture). Sending the JWK on refresh is rejected.
     """
-    header  = {"alg": "ES256", "jwk": public_jwk(key), "typ": "dbsc+jwt"}
+    header: dict = {"alg": "ES256"}
+    if include_jwk:
+        header["jwk"] = public_jwk(key)
+    header["typ"] = "dbsc+jwt"
     payload = {"jti": challenge}
     signing_input = (
         _b64url(json.dumps(header, separators=(",", ":")).encode())
@@ -213,8 +224,8 @@ class DBSCSession:
     private_key_path: Path | None = None
     terminated: bool = False
 
-    def sign(self, challenge: str) -> str:
-        return build_session_response(self.private_key, challenge)
+    def sign(self, challenge: str, *, include_jwk: bool = True) -> str:
+        return build_session_response(self.private_key, challenge, include_jwk=include_jwk)
 
     def observe_challenge(self, header_value: str | None) -> bool:
         """Remember the challenge in a ``Secure-Session-Challenge`` header."""
