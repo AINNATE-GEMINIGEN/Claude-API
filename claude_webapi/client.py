@@ -4,13 +4,14 @@ ClaudeClient — async client for the Claude.ai web API.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import logging
 import mimetypes
 import re
 import time
 import uuid
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -284,6 +285,7 @@ class ClaudeClient:
         user_agent: str | None = None,
         timezone: str = "UTC",
         locale: str = "en-US",
+        on_refresh: "Callable[[ClaudeClient], Any] | None" = None,
     ):
         extra_cookies = _cookie_dict(cookies)
         session_key = session_key or extra_cookies.get("sessionKey")
@@ -319,6 +321,7 @@ class ClaudeClient:
         self._dbsc_generation      = 0     # bumped on every successful register/refresh
         self._dbsc_bundle_path: Path | None = None
         self._dbsc_autosave        = False
+        self._on_refresh           = on_refresh  # called after each register/refresh
         self._pending_registration: tuple[str, Any] | None = None
 
     @classmethod
@@ -645,6 +648,11 @@ class ClaudeClient:
         """The DBSC session state, or ``None`` when the session is not bound."""
         return self._dbsc
 
+    @property
+    def cookie_header(self) -> str:
+        """Current cookies as a raw ``Cookie`` header (updated on each refresh)."""
+        return self._cookie_header()
+
     def _has_binding_cookie(self) -> bool:
         return bool(self._cookies.get(_dbsc.BINDING_COOKIE))
 
@@ -695,7 +703,7 @@ class ClaudeClient:
         self._dbsc = session
         self._dbsc_generation += 1
         logger.info("DBSC key registered (session=%s).", (session.session_id or "?")[:8])
-        self._autosave_bundle()
+        await self._persist_after_refresh()
         return session
 
     async def refresh_session_binding(self) -> bool:
@@ -753,7 +761,7 @@ class ClaudeClient:
             if resp.status_code in (200, 201) and self._has_binding_cookie():
                 self._dbsc_generation += 1
                 logger.info("DBSC binding refreshed.")
-                self._autosave_bundle()
+                await self._persist_after_refresh()
                 return True
             # 401 + a new challenge: retry once with it.
             if resp.status_code in (401, 403) and got_challenge:
@@ -798,6 +806,22 @@ class ClaudeClient:
                 self.save_dbsc_bundle(self._dbsc_bundle_path)
             except Exception as exc:  # noqa: BLE001 — persistence is best-effort
                 logger.warning("Could not save DBSC bundle: %s", exc)
+
+    async def _persist_after_refresh(self) -> None:
+        """Persist the refreshed session: file autosave + the ``on_refresh`` hook.
+
+        The hook lets a host (e.g. a DB-backed credential store) save the new
+        ``cookie_header`` / challenge after each binding refresh. A sync or async
+        callable is accepted; failures are logged, never raised into the request.
+        """
+        self._autosave_bundle()
+        if self._on_refresh is not None:
+            try:
+                result = self._on_refresh(self)
+                if inspect.isawaitable(result):
+                    await result
+            except Exception as exc:  # noqa: BLE001 — persistence is best-effort
+                logger.warning("on_refresh hook failed: %s", exc)
 
     def save_dbsc_bundle(self, path: str | Path | None = None) -> Path:
         """

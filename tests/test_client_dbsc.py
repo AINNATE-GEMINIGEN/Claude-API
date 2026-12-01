@@ -141,6 +141,23 @@ async def test_completion_stream_rebinds_on_401():
 
 
 @pytest.mark.asyncio
+async def test_on_refresh_hook_fires_with_new_cookies():
+    server = DBSCServer()
+    client = _make_client(server)
+    fired: list[str] = []
+
+    async def hook(c):
+        fired.append(c.cookie_header)
+
+    client._on_refresh = hook
+    await client._get(f"{CLAUDE_BASE_URL}/api/account_profile")
+
+    assert len(fired) == 1                     # exactly one refresh happened
+    assert BINDING in fired[0]                 # hook saw the refreshed binding cookie
+    await client.close()
+
+
+@pytest.mark.asyncio
 async def test_terminated_session_raises():
     server = DBSCServer()
     client = _make_client(server)
