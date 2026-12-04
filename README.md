@@ -398,6 +398,10 @@ await client.wait_for_skill_scan(skill["id"])
 for s in await client.list_skills():
     print(s.name, "-", "on" if s.enabled else "off")
 
+# Delete an uploaded skill by its id (not its name).
+target = next(s for s in await client.list_skills() if s.name == "tet-greeting-card")
+await client.delete_skill(target.id)
+
 # An enabled skill is offered to the model automatically — just chat.
 r = await client.generate_content(
     "Tạo thiệp chúc Tết cho ảnh này.",
