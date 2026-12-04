@@ -1131,6 +1131,33 @@ class ClaudeClient:
         )
         return result
 
+    async def delete_skill(self, skill_id: str) -> None:
+        """
+        Delete an uploaded skill from this account.
+
+        Same call as the claude.ai web app (``POST skills/delete-skill`` with
+        ``{"skill_id": ...}``). Find the id with :meth:`list_skills`; the
+        skill's name is not accepted.
+
+        Parameters
+        ----------
+        skill_id:
+            The skill's claude.ai id (``Skill.id``).
+
+        Raises
+        ------
+        ConversationNotFoundError
+            No skill with that id (HTTP 404, the client's error for every 404).
+        """
+        resp = await self._request(
+            "POST",
+            self._org_url("skills/delete-skill"),
+            content=json.dumps({"skill_id": skill_id}).encode(),
+            headers=self._device_headers(**{"content-type": "application/json"}),
+        )
+        await self._raise_for_status(resp)
+        logger.info("Deleted skill %s", skill_id)
+
     async def get_skill_scan_status(self, skill_id: str) -> dict:
         """Return the malware-scan status for *skill_id* (``content_scan`` may be null)."""
         return await self._get(self._org_url(f"skills/{skill_id}/scan-status"))

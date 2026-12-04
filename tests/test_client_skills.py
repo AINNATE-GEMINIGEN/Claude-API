@@ -1,10 +1,13 @@
 """Client-level tests for the skill endpoints, via httpx.MockTransport (no network)."""
 from __future__ import annotations
 
+import json
+
 import httpx
 import pytest
 
 from claude_webapi import skills
+from claude_webapi.exceptions import ConversationNotFoundError
 from claude_webapi.client import ClaudeClient
 from claude_webapi.constants import CLAUDE_BASE_URL
 
@@ -37,6 +40,10 @@ class SkillServer:
         if path.endswith("/scan-status"):
             nxt = self._scan.pop(0) if len(self._scan) > 1 else self._scan[0]
             return httpx.Response(200, json=nxt)
+        if path.endswith("/skills/delete-skill"):
+            if json.loads(request.content) == {"skill_id": "skill_1"}:
+                return httpx.Response(200, json={})
+            return httpx.Response(404, json={"error": "not found"})
         if "library/mine" in path:
             return httpx.Response(200, json={"items": [
                 {"id": "plugin_1", "name": "tet-greeting-card", "presents_as": "skill"},
@@ -108,4 +115,26 @@ async def test_wait_for_skill_scan_resolves_on_completion():
     client = _client(SkillServer(scan_sequence=seq))
     final = await client.wait_for_skill_scan("skill_1", timeout=5, interval=0.01)
     assert final["content_scan"]["status"] == "completed"
+    await client.close()
+
+
+@pytest.mark.asyncio
+async def test_delete_skill_posts_skill_id_as_json():
+    server = SkillServer()
+    client = _client(server)
+    await client.delete_skill("skill_1")
+
+    [req] = [r for r in server.requests if r.url.path.endswith("/delete-skill")]
+    assert req.method == "POST"
+    assert str(req.url) == f"{CLAUDE_BASE_URL}/api/organizations/{ORG}/skills/delete-skill"
+    assert req.headers["content-type"] == "application/json"
+    assert json.loads(req.content) == {"skill_id": "skill_1"}
+    await client.close()
+
+
+@pytest.mark.asyncio
+async def test_delete_unknown_skill_raises_not_found():
+    client = _client(SkillServer())
+    with pytest.raises(ConversationNotFoundError):
+        await client.delete_skill("skill_missing")
     await client.close()
